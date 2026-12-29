@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 import { ChildProcessWithoutNullStreams, spawn } from 'child_process';
-import { parseCommandLine } from './commandLineParser';
 
 export interface FlutterCommandRunnerOptions {
   title: string;
@@ -23,184 +22,186 @@ export async function promptAndRunFlutterCommand(options: FlutterCommandRunnerOp
     placeHolder: options.placeholder,
   });
 
-  if (!command) {
+  const commandLine = command?.trim();
+  if (!commandLine) {
     return undefined;
   }
 
-  const parsed = parseCommandLine(command);
-  if (!parsed) {
-    return undefined;
-  }
-
-  const pty = new FlutterCommandPseudoterminal(parsed.executable, parsed.args, options.onOutput, options.cwd);
+  const pty = new FlutterCommandPseudoterminal(commandLine, options.onOutput, options.cwd);
   const terminal = vscode.window.createTerminal({ name: options.title, pty });
-  const session = new FlutterTraceSessionImpl(parsed.commandLine, terminal, pty);
+  const session = new FlutterTraceSessionImpl(commandLine, terminal, pty);
   terminal.show(true);
   return session;
 }
 
-class FlutterCommandPseudoterminal implements vscode.Pseudoterminal, vscode.Disposable {
+class FlutterCommandPseudoterminal implements vscode.Pseudoterminal {
   private readonly writeEmitter = new vscode.EventEmitter<string>();
   private readonly closeEmitter = new vscode.EventEmitter<number | void>();
+  private readonly exitEmitter = new vscode.EventEmitter<void>();
   private childProcess?: ChildProcessWithoutNullStreams;
-  private childPid?: number;
-  private parserBuffer = '';
-  private disposed = false;
-  private hasClosed = false;
+  private flushOutput: () => void = () => {};
+  private exitCode?: number;
+  private hasEnded = false;
+  private isClosed = false;
 
   public readonly onDidWrite = this.writeEmitter.event;
+  /** Closes the terminal tab. Fired only after the user has had a chance to read the output. */
   public readonly onDidClose = this.closeEmitter.event;
+  /** The command ended or the terminal was closed. Fired once. */
+  public readonly onDidEnd = this.exitEmitter.event;
 
   constructor(
-    private readonly executable: string,
-    private readonly args: string[],
+    private readonly commandLine: string,
     private readonly onOutput: (text: string) => void,
     private readonly cwd?: string,
   ) {}
 
   open(): void {
-    this.writeEmitter.fire(`> ${this.executable} ${this.args.join(' ')}\r\n`);
+    if (this.isClosed) {
+      return;
+    }
 
-    this.childProcess = spawn(this.executable, this.args, {
+    this.write(`> ${this.commandLine}\n`);
+
+    // The command line goes to the shell exactly as typed, so quoting works like in a normal terminal.
+    const child = spawn(this.commandLine, {
       cwd: this.cwd,
       env: { ...process.env },
       shell: true,
+      // Own process group, so that stopping also reaches the processes started by the shell.
+      detached: process.platform !== 'win32',
+    });
+    this.childProcess = child;
+
+    const stdout = new LineBuffer(this.onOutput);
+    const stderr = new LineBuffer(this.onOutput);
+    this.flushOutput = () => {
+      stdout.flush();
+      stderr.flush();
+    };
+
+    for (const [stream, lines] of [[child.stdout, stdout], [child.stderr, stderr]] as const) {
+      stream.setEncoding('utf8');
+      stream.on('data', (data: string) => {
+        this.write(data);
+        lines.push(data);
+      });
+    }
+
+    // Writing to a process that has just exited must not crash the extension host.
+    child.stdin.on('error', () => {});
+
+    child.on('error', (error) => {
+      this.write(`\n[flutter-log-fold] failed to start: ${error.message}\n`);
+      this.end(1);
     });
 
-    this.childPid = this.childProcess.pid;
-
-    this.childProcess.stdout.setEncoding('utf8');
-    this.childProcess.stderr.setEncoding('utf8');
-
-    this.childProcess.stdout.on('data', (data: string) => this.forwardOutput(data));
-    this.childProcess.stderr.on('data', (data: string) => this.forwardOutput(data));
-
-    this.childProcess.on('error', (error) => {
-      this.writeEmitter.fire(`\r\n[flutter-log-fold] failed to start ${this.executable}: ${error.message}\r\n`);
-      this.finish(1, true);
-    });
-
-    this.childProcess.on('close', (code) => {
-      this.flushParserBuffer();
-      this.finish(code ?? undefined, true);
-    });
+    child.on('close', (code) => this.end(code ?? undefined));
   }
 
   handleInput(data: string): void {
-    if (!this.childProcess?.stdin.writable) {
+    if (this.hasEnded) {
+      this.closeEmitter.fire(this.exitCode);
       return;
     }
 
     if (data === '\u0003') {
-      this.terminateProcessTree();
+      this.terminate();
       return;
     }
 
-    this.childProcess.stdin.write(data);
+    if (this.childProcess?.stdin.writable) {
+      this.childProcess.stdin.write(data);
+    }
   }
 
+  /** Called by VS Code when the terminal is closed, and by the session when tracing is stopped. */
   close(): void {
-    this.disposed = true;
-    this.terminateProcessTree();
-    this.flushParserBuffer();
-    this.finish(undefined, false);
+    this.isClosed = true;
+    this.terminate();
+    this.end(undefined);
   }
 
-  dispose(): void {
-    this.disposed = true;
-    this.terminateProcessTree();
-    this.flushParserBuffer();
-    this.finish(undefined, false);
-    this.writeEmitter.dispose();
-    this.closeEmitter.dispose();
+  private write(text: string): void {
+    // A terminal needs CRLF; a bare LF moves down without returning to column 0.
+    this.writeEmitter.fire(text.replace(/\r?\n/g, '\r\n'));
   }
 
-  private forwardOutput(data: string): void {
-    this.writeEmitter.fire(data);
-    this.parserBuffer += data.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-
-    let newlineIndex = this.parserBuffer.indexOf('\n');
-    while (newlineIndex !== -1) {
-      const chunk = this.parserBuffer.slice(0, newlineIndex + 1);
-      this.onOutput(chunk);
-      this.parserBuffer = this.parserBuffer.slice(newlineIndex + 1);
-      newlineIndex = this.parserBuffer.indexOf('\n');
-    }
-  }
-
-  private flushParserBuffer(): void {
-    if (this.parserBuffer.length > 0) {
-      this.onOutput(this.parserBuffer);
-      this.parserBuffer = '';
-    }
-  }
-
-  private finish(exitCode: number | undefined, emitTerminalMessage: boolean): void {
-    if (this.hasClosed) {
+  private end(exitCode: number | undefined): void {
+    if (this.hasEnded) {
       return;
     }
 
-    this.hasClosed = true;
-    if (emitTerminalMessage && !this.disposed) {
-      this.writeEmitter.fire(`\r\n[flutter-log-fold] process exited with code ${exitCode ?? 'unknown'}\r\n`);
+    this.hasEnded = true;
+    this.exitCode = exitCode;
+    this.flushOutput();
+    if (!this.isClosed) {
+      this.write(`\n[flutter-log-fold] process exited with code ${exitCode ?? 'unknown'}. Press any key to close the terminal.\n`);
     }
-    this.closeEmitter.fire(exitCode);
+    this.exitEmitter.fire();
   }
 
-  private terminateProcessTree(): void {
-    const pid = this.childPid;
-    if (!pid) {
+  private terminate(): void {
+    const child = this.childProcess;
+    // Once the process is gone its PID may already belong to something else.
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
       return;
     }
 
     if (process.platform === 'win32') {
-      const killer = spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true });
-      killer.on('error', () => {
-        this.childProcess?.kill();
-      });
+      const killer = spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true });
+      killer.on('error', () => child.kill());
       return;
     }
 
-    this.childProcess?.kill('SIGTERM');
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      child.kill('SIGTERM');
+    }
+  }
+}
+
+/** Splits a stream into complete lines, also when a CRLF is split between two chunks. */
+class LineBuffer {
+  private pending = '';
+
+  constructor(private readonly onLine: (text: string) => void) {}
+
+  push(data: string): void {
+    const parts = (this.pending + data).split(/\r\n|\n|\r(?!$)/);
+    this.pending = parts.pop() ?? '';
+    for (const part of parts) {
+      this.onLine(part + '\n');
+    }
+  }
+
+  flush(): void {
+    const rest = this.pending.replace(/\r$/, '');
+    this.pending = '';
+    if (rest.length > 0) {
+      this.onLine(rest + '\n');
+    }
   }
 }
 
 class FlutterTraceSessionImpl implements FlutterTraceSession {
-  private readonly stopEmitter = new vscode.EventEmitter<void>();
-  private disposed = false;
-
-  public readonly onDidStop = this.stopEmitter.event;
+  public readonly onDidStop: vscode.Event<void>;
 
   constructor(
     public readonly commandLine: string,
     private readonly terminal: vscode.Terminal,
     private readonly pty: FlutterCommandPseudoterminal,
   ) {
-    this.pty.onDidClose(() => {
-      if (this.disposed) {
-        return;
-      }
-
-      this.disposed = true;
-      this.stopEmitter.fire();
-      this.dispose();
-    });
+    this.onDidStop = pty.onDidEnd;
   }
 
   stop(): void {
-    if (this.disposed) {
-      return;
-    }
-
-    this.disposed = true;
+    this.pty.close();
     this.terminal.dispose();
-    this.stopEmitter.fire();
-    this.dispose();
   }
 
   dispose(): void {
-    this.disposed = true;
-    this.pty.dispose();
-    this.stopEmitter.dispose();
+    this.stop();
   }
 }
