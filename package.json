@@ -138,7 +138,7 @@
         "flutterLogFold.talkerRiverpodFormat": {
           "type": "boolean",
           "default": true,
-          "description": "Format Talker Riverpod logger blocks (riverpod-add, riverpod-update, riverpod-dispose) into concise one-line summaries."
+          "description": "Format Talker Riverpod logger blocks (riverpod-add, riverpod-update, riverpod-fail, riverpod-dispose) into concise one-line summaries."
         },
         "flutterLogFold.talkerStripTimestamp": {
           "type": "boolean",

@@ -45,6 +45,7 @@ Built-in formatters condense verbose Talker block output into concise one-liners
 | `bloc-close` | Multi-line block | `[bloc-close] MyCubit` |
 | `riverpod-add` | Multi-line block with timestamps | `[riverpod-add] MyProvider \| AsyncLoading()` |
 | `riverpod-update` | Multi-line block with timestamps | `[riverpod-update] MyProvider \| OldState -> NewState` |
+| `riverpod-fail` | Multi-line block with stack trace | `[riverpod-fail] MyProvider \| Bad state: boom` |
 | `riverpod-dispose` | Multi-line block | `[riverpod-dispose] MyProvider` |
 | `route` | Block with timestamps | `[route] Open route named home` |
 | Other tags | Block with `\| HH:MM:SS xxxms \|` header | `[tag] message` (timestamp stripped) |
@@ -100,7 +101,7 @@ All settings are under the `flutterLogFold.*` namespace.
 | `blockEnd` | `"└──"` | Custom block end marker (only with `custom` preset) |
 | `blockContentPrefix` | `"│"` | Content prefix to strip (only with `custom` preset) |
 | `talkerBlocFormat` | `true` | Condense bloc-transition/create/close into one-liners |
-| `talkerRiverpodFormat` | `true` | Condense riverpod-add/update/dispose into one-liners |
+| `talkerRiverpodFormat` | `true` | Condense riverpod-add/update/fail/dispose into one-liners |
 | `talkerRouteFormat` | `true` | Condense route observer blocks into one-liners |
 | `talkerStripTimestamp` | `true` | Strip Talker timestamps from other tag summaries |
 | `lineStripPattern` | `""` | Regex to strip from every line before block detection |

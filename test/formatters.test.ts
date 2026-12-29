@@ -262,6 +262,62 @@ describe('riverpod-add formatter', () => {
   });
 });
 
+// ── riverpod-fail ────────────────────────────────────────────────────
+
+describe('riverpod-fail formatter', () => {
+  const format = riverpodFormatters['riverpod-fail'];
+
+  it('shows the provider and the error', () => {
+    const lines = [
+      '[riverpod-fail] | 12:16:08 310ms | ',
+      'badProvider failed',
+      'ERROR: ',
+      '',
+      'Bad state: boom',
+      'STACK TRACE: ',
+      '#0      badProvider.<anonymous closure> (file:///app/main.dart:16:47)',
+    ];
+    expect(format(lines)).toBe('[riverpod-fail] badProvider | Bad state: boom');
+  });
+
+  it('reads the error type (printFailFullData: false), also on the label line', () => {
+    const lines = [
+      '[riverpod-fail] | 12:16:11 36ms | ',
+      'badProvider failed',
+      'ERROR: ',
+      'StateError',
+      'STACK TRACE: ',
+      '#0      main (file:///app/main.dart:1:1)',
+    ];
+    expect(format(lines)).toBe('[riverpod-fail] badProvider | StateError');
+    lines.splice(2, 2, 'ERROR: StateError');
+    expect(format(lines)).toBe('[riverpod-fail] badProvider | StateError');
+  });
+
+  it('takes only the first line of a multi-line error', () => {
+    const lines = [
+      '[riverpod-fail] | 12:16:08 310ms | ',
+      'userProvider(7) failed',
+      'ERROR: ',
+      'DioException [bad response]: 404',
+      'Response: not found',
+      'STACK TRACE: ',
+      '#0      main (file:///app/main.dart:1:1)',
+    ];
+    expect(format(lines)).toBe('[riverpod-fail] userProvider(7) | DioException [bad response]: 404');
+  });
+
+  it('still works when the block is cut before the stack trace', () => {
+    expect(format(['[riverpod-fail] | 1 |', 'X failed', 'ERROR: ', 'boom'])).toBe('[riverpod-fail] X | boom');
+  });
+
+  it('returns null for malformed lines', () => {
+    expect(format(['[riverpod-fail] | 17:00:00 1ms |'])).toBeNull();
+    expect(format(['[riverpod-fail] | 1 |', 'X failed', 'something else'])).toBeNull();
+    expect(format(['[riverpod-fail] | 1 |', 'not valid', 'ERROR: ', 'boom'])).toBeNull();
+  });
+});
+
 // ── riverpod-dispose ─────────────────────────────────────────────────
 
 describe('riverpod-dispose formatter', () => {
