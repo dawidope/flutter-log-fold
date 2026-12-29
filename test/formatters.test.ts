@@ -167,6 +167,30 @@ describe('riverpod-update formatter', () => {
     );
   });
 
+  it('reads states printed on the label line (printStateFullData: false)', () => {
+    const lines = [
+      '[riverpod-update] | 12:16:11 26ms | ',
+      'counterProvider updated',
+      'PREVIOUS state: AsyncLoading<int>',
+      'NEW state: AsyncData<int>',
+    ];
+    expect(format(lines)).toBe(
+      '[riverpod-update] counterProvider | AsyncLoading<int> -> AsyncData<int>',
+    );
+  });
+
+  it('marks an empty state', () => {
+    const lines = [
+      '[riverpod-update] | 12:16:08 298ms | ',
+      'queryProvider updated',
+      'PREVIOUS state: ',
+      '',
+      'NEW state: ',
+      'shoes',
+    ];
+    expect(format(lines)).toBe('[riverpod-update] queryProvider | (empty) -> shoes');
+  });
+
   it('returns null for too few lines', () => {
     expect(format(['[riverpod-update] | 17:00:00 1ms |'])).toBeNull();
     expect(format(['header', 'X updated', 'PREVIOUS state:', 'A'])).toBeNull();
@@ -200,6 +224,25 @@ describe('riverpod-add formatter', () => {
     expect(format(lines)).toBe(
       '[riverpod-add] FutureProvider<Repository> | AsyncLoading<Repository>()',
     );
+  });
+
+  it('reads a state printed on the label line (printStateFullData: false)', () => {
+    const lines = [
+      '[riverpod-add] | 12:16:11 13ms | ',
+      'counterProvider initialized',
+      'INITIAL state: int',
+    ];
+    expect(format(lines)).toBe('[riverpod-add] counterProvider | int');
+  });
+
+  it('marks an empty state', () => {
+    const lines = [
+      '[riverpod-add] | 12:16:08 298ms | ',
+      'queryProvider initialized',
+      'INITIAL state: ',
+      '',
+    ];
+    expect(format(lines)).toBe('[riverpod-add] queryProvider | (empty)');
   });
 
   it('returns null for too few lines', () => {
