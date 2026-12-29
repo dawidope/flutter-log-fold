@@ -5,6 +5,13 @@ All notable changes to the **Flutter Log Fold** extension will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-29
+
+### Added
+- `riverpod-fail` formatter — a collapsed provider failure now shows the provider name and the first line of the error instead of just the tag.
+
+[0.4.1]: https://github.com/dawidope/flutter-log-fold/compare/v0.4.0...v0.4.1
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
